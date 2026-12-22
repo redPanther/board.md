@@ -91,12 +91,21 @@ kbd{font:12px ui-monospace,monospace;background:var(--bar);border:1px solid var(
 .calendar-wrap{width:100%;max-width:1400px;margin:0 auto;overflow-x:auto}
 .calendar-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .calendar-toolbar h2{font-size:20px;margin:0 8px}.calendar-toolbar .pri{margin-left:auto}
-.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));min-width:630px;border-top:1px solid var(--line);border-left:1px solid var(--line)}
-.calendar-weekday,.calendar-day{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px}
-.calendar-weekday{background:var(--bar);color:var(--mute)}.calendar-day{min-height:100px;background:var(--card);overflow:hidden}
-.calendar-day.outside{background:var(--bg)}.calendar-date{background:none;border:0;margin-bottom:4px;padding:3px 6px}
+.calendar-grid{min-width:630px;border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.calendar-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.calendar-weekday,.calendar-day{border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.calendar-weekday{background:var(--bar);color:var(--mute);padding:6px}.calendar-day{background:var(--card);padding:3px 6px}
+.calendar-day.outside{background:var(--bg)}.calendar-date{background:none;border:0;padding:2px 6px}
 .calendar-day.today .calendar-date{background:var(--acc);color:var(--acc-ink);border-radius:50%}
-.calendar-event{display:block;width:100%;text-align:left;font-size:12px;padding:3px 5px;margin:3px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-left:3px solid var(--acc)}
+.calendar-event{position:relative;align-self:start;min-width:0;text-align:left;font-size:12px;padding:1px 5px;margin:1px 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-left:4px solid var(--c,var(--acc))}
+.calendar-event.pre{margin-left:0;border-left:0;border-radius:0 6px 6px 0}.calendar-event.post{margin-right:0;border-radius:6px 0 0 6px}
+.calendar-event.pre.post{border-radius:0}
+.calendar-event.release{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
+.calendar-event.absence{background:color-mix(in srgb,var(--c) 25%,var(--card))}
+.calendar-event.decision{border-left-style:dotted;color:var(--mute)}
+.calendar-event.dim{opacity:.3}
+.releases{margin-top:16px;display:grid;grid-template-columns:auto auto auto minmax(80px,220px) auto;gap:6px 14px;align-items:center;justify-content:start}
+.releases h3{grid-column:1/-1;margin:0}.releases meter{width:100%}.releases .past{color:var(--mute)}
 .calendar-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.calendar-list h3{width:100%;margin:0}
 .calendar-editor{display:grid;gap:12px}.calendar-editor label{display:grid;gap:4px}.calendar-editor input,.calendar-editor select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;min-width:0}.calendar-error{color:#c0392b}
 </style>
@@ -106,7 +115,7 @@ kbd{font:12px ui-monospace,monospace;background:var(--bar);border:1px solid var(
   <b>Board MD</b>
   <button id="bo">Open</button>
   <button id="bn">New</button>
-  <button id="bc">Calender</button>
+  <button id="bc" title="New absence calendar">Calendar</button>
   <button id="bs">Save</button>
   <button id="br" class="pri" hidden></button>
   <span id="title"></span>
@@ -131,7 +140,7 @@ kbd{font:12px ui-monospace,monospace;background:var(--bar);border:1px solid var(
 const $ = s => document.querySelector(s);
 const FLAGS = ['🟥','🟧','🟨','🟩','🟦','🟪','🟫','⬜'];
 const FT = [{description:'Markdown', accept:{'text/markdown':['.md','.markdown','.txt']}}];
-const CAL_FT = [{description:'Calender', accept:{'application/json':['.json']}}];
+const CAL_FT = [{description:'Calendar', accept:{'application/json':['.json']}}];
 const isCalendar = b => Array.isArray(b.events);
 let tabs = [], T = null, active = -1, pending = [];
 let drag = null, drop = null, hov = null, hovCol = null, hovHead = null, modal = null, clip = null;
@@ -204,6 +213,8 @@ function renderBar() {
   const bar = $('#bar'); bar.replaceChildren(); if (!T || isCalendar(T.b)) return;
   const f = filt(), chip = (txt, on, fn, title, off, ctx) => h('button', {class:'chip' + (on ? ' on' : '') + (off ? ' off' : ''), title, onclick:fn, oncontextmenu:ctx}, txt);
   const lg = legend(T.b), kinds = new Set(T.b.cols.flatMap(c => c.cards.map(badge).filter(Boolean).map(x => x.kind)));
+  const view = v => { T.view = v; render(); };
+  bar.append(chip('Board', T.view !== 'cal', () => view('board')), chip('📅 Calendar', T.view === 'cal', () => view('cal')), h('span', {class:'sep'}));
   if (lg.length) bar.append('Filter:', ...lg.map(x => chip(x.tag + ' ' + x.label, f.tag === x.tag, () => toggleFilter('tag', x.tag),
     f.hide.includes(x.tag) ? 'Hidden – right-click to show again' : 'Click: show only cards with ' + x.tag + ' · Right-click: hide them',
     f.hide.includes(x.tag), e => { e.preventDefault(); toggleHide(x.tag); })));
@@ -475,7 +486,7 @@ function render() {
       window.showOpenFilePicker ? '' : h('p', {class:'hint'}, 'This browser cannot write back to files: Save downloads the .md. Boards stay open between visits, but use Chrome, Edge or Brave for autosave to disk.')));
     return;
   }
-  if (isCalendar(T.b)) { hov = hovCol = hovHead = null; renderCalendar(); return; }
+  if (isCalendar(T.b) || T.view === 'cal') { hov = hovCol = hovHead = null; isCalendar(T.b) ? renderCalendar() : renderBoardCalendar(); return; }
   const B = T.b, q = $('#q').value.toLowerCase(), ob = otherBoards(), repo = repoOf(B);
   B.cols.forEach((c, ci) => {
     const list = h('div', {class:'cards'}); let nh = 0;
@@ -551,10 +562,10 @@ function render() {
   });
   app.append(h('button', {class:'add addcol', onclick:addCol}, '+ Column'));
 }
-$('#app').addEventListener('dblclick', e => { if (T && !isCalendar(T.b) && e.target.id === 'app') addCol(); });
+$('#app').addEventListener('dblclick', e => { if (T && !isCalendar(T.b) && T.view !== 'cal' && e.target.id === 'app') addCol(); });
 
 /* ---------- Card dialog ---------- */
-const EMOJI = ['✅','❌','⚠️','🔥','🐛','💡','❓','❗','⭐','🚧','📌','🔒','🔧','📝','🧪','🚀','⏱','🔍','📦','🎨','💬','👀','👍','🏁','→','←','↑','↓','⇒','✔','✘','…'];
+const EMOJI = ['📅','✅','❌','⚠️','🔥','🐛','💡','❓','❗','⭐','🚧','📌','🔒','🔧','📝','🧪','🚀','⏱','🔍','📦','🎨','💬','👀','👍','🏁','→','←','↑','↓','⇒','✔','✘','…'];
 function emojiPicker(tab, k, t, getField) {
   let pop = null;
   const insert = em => {
@@ -605,39 +616,135 @@ function parseCalendar(text) {
   return {title:cal.title, events:cal.events, desc:'', cols:[]};
 }
 async function newCalendar() {
-  const t = mk(JSON.stringify({title:'Calender', events:[]}), null, 'calendar.calendar.json');
+  const t = mk(JSON.stringify({title:'Calendar', events:[]}), null, 'calendar.calendar.json');
   if (window.showSaveFilePicker) {
     try { t.h = await showSaveFilePicker({suggestedName:t.name, types:CAL_FT}); t.name = t.h.name; } catch (e) {}
   }
   tabs.push(t); activate(tabs.length - 1); write(t);
 }
+/* Dates in boards: 2027-01-03, 3.1.27, 3.1.2027 or 3.1. (year closest to today) */
+const DATE = String.raw`(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2})?)`;
+const CARD_DATE = new RegExp(String.raw`📅\s*${DATE}(?:\s*(?:\.\.|–|—|-|bis|to)\s*${DATE})?`, 'gu');
+function toISO(txt, year) {
+  let y, m, d, x;
+  if ((x = txt.match(/^(\d{4})-(\d\d)-(\d\d)$/))) [y, m, d] = x.slice(1).map(Number);
+  else {
+    [d, m, y] = txt.split('.').map(Number);
+    if (!y) y = year || [-1, 0, 1].map(n => new Date().getFullYear() + n).sort((a, b) => Math.abs(new Date(a, m-1, d) - Date.now()) - Math.abs(new Date(b, m-1, d) - Date.now()))[0];
+    else if (y < 100) y += 2000;
+  }
+  const iso = calendarDate(new Date(y, m-1, d));
+  return +iso.slice(5,7) === m && +iso.slice(8) === d ? iso : null;
+}
+function dateRange(a, b) {
+  const hasYear = x => x && !/^\d{1,2}\.\d{1,2}\.$/.test(x);
+  let start = toISO(a, !hasYear(a) && hasYear(b) ? +toISO(b).slice(0,4) : 0);
+  if (!start) return null;
+  let end = b ? toISO(b, +start.slice(0,4)) : start;
+  if (!end) return null;
+  if (end < start) {   // range across new year
+    if (!hasYear(b)) end = (+end.slice(0,4) + 1) + end.slice(4);
+    else if (!hasYear(a)) start = (+start.slice(0,4) - 1) + start.slice(4);
+    if (end < start) return null;
+  }
+  return {start, end};
+}
+const releaseOf = c => { const m = c.title.match(new RegExp(String.raw`\([^()]*?${DATE}[^()]*\)`)); return m ? toISO(m[1]) : null; };
+
+const FLAG_CSS = ['#d9453d','#e8862a','#e0b818','#3f9e4d','#3b78d8','#8e57c2','#8d6248','#9aa0a6'];
+const personColor = n => `hsl(${[...n].reduce((a, ch) => (a * 31 + ch.codePointAt(0)) % 360, 7)} 60% 50%)`;
+const absenceItem = (e, onclick) => ({start:e.start, end:e.end, text:e.person+' · '+e.reason, cls:'absence', color:personColor(e.person), onclick});
+
 let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-function renderCalendar() {
-  const tab = T, q = $('#q').value.toLowerCase();
-  const events = tab.b.events.filter(e => (e.person+' '+e.reason).toLowerCase().includes(q));
+function calendarView(items, onDay, ...extra) {
   const change = n => { calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth()+n, 1); render(); };
   const toolbar = h('div', {class:'calendar-toolbar'},
     h('button', {onclick:()=>change(-1), ariaLabel:'Previous month'}, '←'),
     h('h2', {}, calendarMonth.toLocaleDateString('en', {month:'long', year:'numeric'})),
     h('button', {onclick:()=>change(1), ariaLabel:'Next month'}, '→'),
     h('button', {onclick:()=>{ calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1); render(); }}, 'Today'),
-    h('button', {class:'pri', onclick:()=>editAbsence(tab)}, '+ Absence'));
-  const grid = h('div', {class:'calendar-grid'});
-  for (const name of ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']) grid.append(h('div', {class:'calendar-weekday'}, name));
+    ...extra);
+  const grid = h('div', {class:'calendar-grid'}, h('div', {class:'calendar-week'},
+    ...['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(n => h('div', {class:'calendar-weekday'}, n))));
   const offset = (calendarMonth.getDay()+6)%7, today = calendarDate(new Date());
-  for (let i=0; i<42; i++) {
-    const day = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), i-offset+1), iso = calendarDate(day);
-    const cell = h('div', {class:'calendar-day'+(day.getMonth()!==calendarMonth.getMonth()?' outside':'')+(iso===today?' today':'')},
-      h('button', {class:'calendar-date', title:'Add absence on '+iso, onclick:()=>editAbsence(tab, null, iso)}, String(day.getDate())));
-    for (const e of events.filter(e=>e.start<=iso && e.end>=iso)) cell.append(h('button', {class:'calendar-event', title:e.person+' · '+e.reason, onclick:()=>editAbsence(tab,e)}, e.person+' · '+e.reason));
-    grid.append(cell);
+  const sorted = [...items].sort((a,b) => (b.cls==='release') - (a.cls==='release') || a.start.localeCompare(b.start) || b.end.localeCompare(a.end) || a.text.localeCompare(b.text));
+  for (let w=0; w<6; w++) {
+    const days = [0,1,2,3,4,5,6].map(i => new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), w*7+i-offset+1)), iso = days.map(calendarDate);
+    const lanes = [], bars = [];   // each item gets the first row that is free for its whole span
+    for (const it of sorted) {
+      if (it.end < iso[0] || it.start > iso[6]) continue;
+      const from = it.start < iso[0] ? 0 : iso.indexOf(it.start), to = it.end > iso[6] ? 6 : iso.indexOf(it.end);
+      let l = lanes.findIndex(used => used.slice(from, to+1).every(x => !x));
+      if (l < 0) l = lanes.push(Array(7).fill(false)) - 1;
+      lanes[l].fill(true, from, to+1);
+      const el = h('button', {class:'calendar-event ' + it.cls + (it.start < iso[0] ? ' pre' : '') + (it.end > iso[6] ? ' post' : '') + (it.dim ? ' dim' : ''), title:it.title || it.text, onclick:it.onclick}, it.text);
+      el.style.gridArea = `${l+2} / ${from+1} / auto / ${to+2}`;
+      if (it.color) el.style.setProperty('--c', it.color);
+      bars.push(el);
+    }
+    const row = h('div', {class:'calendar-week'});
+    row.style.gridTemplateRows = `28px ${'auto '.repeat(lanes.length)}minmax(${Math.max(8, 64 - lanes.length*22)}px,1fr)`;
+    days.forEach((day, i) => {
+      const num = onDay ? h('button', {class:'calendar-date', title:'Add absence on '+iso[i], onclick:()=>onDay(iso[i])}, String(day.getDate())) : h('span', {class:'calendar-date'}, String(day.getDate()));
+      const cell = h('div', {class:'calendar-day'+(day.getMonth()!==calendarMonth.getMonth()?' outside':'')+(iso[i]===today?' today':'')}, num);
+      cell.style.gridArea = `1 / ${i+1} / -1 / auto`;
+      row.append(cell);
+    });
+    row.append(...bars); grid.append(row);
   }
+  const wrap = h('section', {class:'calendar-wrap'}, toolbar, grid);
+  $('#app').append(wrap);
+  return wrap;
+}
+const inMonth = () => [calendarDate(calendarMonth), calendarDate(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth()+1, 0))];
+function renderCalendar() {
+  const tab = T, q = $('#q').value.toLowerCase();
+  const events = tab.b.events.filter(e => (e.person+' '+e.reason).toLowerCase().includes(q));
+  const wrap = calendarView(events.map(e => absenceItem(e, () => editAbsence(tab, e))), day => editAbsence(tab, null, day),
+    h('button', {class:'pri', onclick:()=>editAbsence(tab)}, '+ Absence'));
   const list = h('div', {class:'calendar-list'}, h('h3', {}, 'Absences this month'));
-  const start = calendarDate(calendarMonth), end = calendarDate(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth()+1, 0));
+  const [start, end] = inMonth();
   const visible = events.filter(e=>e.start<=end && e.end>=start).sort((a,b)=>a.start.localeCompare(b.start)||a.person.localeCompare(b.person));
   if (!visible.length) list.append(h('p', {class:'hint'}, 'No absences recorded.'));
   for (const e of visible) list.append(h('button', {onclick:()=>editAbsence(tab,e)}, e.person+' · '+e.reason+' · '+e.start+' – '+e.end));
-  $('#app').append(h('section', {class:'calendar-wrap'}, toolbar, grid, list));
+  wrap.append(list);
+}
+function renderBoardCalendar() {
+  const tab = T, B = tab.b, q = $('#q').value.toLowerCase(), f = filt();
+  const done = f.hide.length ? f.hide : ['✅'], items = [], releases = [];
+  B.cols.forEach((c, ci) => {
+    const rel = releaseOf(c);
+    if (rel) {
+      const open = c.cards.filter(k => !done.some(t => k.title.includes(t))).length;
+      releases.push({date:rel, name:c.title.replace(/\s*\([^()]*\)\s*$/, ''), open, total:c.cards.length});
+      items.push({start:rel, end:rel, cls:'release', text:'🚀 ' + c.title, onclick:() => { tab.view = 'board'; render(); }});
+    }
+    c.cards.forEach((k, ki) => {
+      if (hidden(k, q)) return;
+      const flag = FLAGS.findIndex(x => k.title.includes(x)), bd = badge(k);
+      const base = {color:FLAG_CSS[flag], dim:dimmed(k, q) || hidden0(k), title:k.title + ' — ' + c.title, onclick:() => openCard(ci, ki)};
+      for (const m of (k.title + '\n' + k.desc).matchAll(CARD_DATE)) {
+        const r = dateRange(m[1], m[2]);
+        if (r) items.push({...base, ...r, cls:'task', text:k.title.replace(CARD_DATE, '').trim()});
+      }
+      const dec = tab.decisions && bd && bd.kind === 'E' && bd.text.match(new RegExp(DATE));
+      const day = dec && toISO(dec[1]);
+      if (day) items.push({...base, start:day, end:day, cls:'decision', text:'E ' + k.title});
+    });
+  });
+  for (const t of tabs) if (isCalendar(t.b)) for (const e of t.b.events) if ((e.person+' '+e.reason).toLowerCase().includes(q))
+    items.push(absenceItem(e, () => activate(tabs.indexOf(t))));
+  const wrap = calendarView(items, null,
+    h('button', {class:'chip' + (tab.decisions ? ' on' : ''), title:'Show the dates of [E …] badges', onclick:() => { tab.decisions = !tab.decisions; render(); }}, '[E] dates'));
+  if (!releases.length) return;
+  const today = calendarDate(new Date()), box = h('div', {class:'releases'}, h('h3', {}, 'Releases'));
+  for (const r of releases.sort((a,b) => a.date.localeCompare(b.date))) {
+    const days = Math.round((Date.parse(r.date) - Date.parse(today)) / 864e5), cls = days < 0 ? 'past' : '';
+    box.append(h('button', {title:'Show in calendar', onclick:() => { calendarMonth = new Date(+r.date.slice(0,4), +r.date.slice(5,7)-1, 1); render(); }}, r.name),
+      h('span', {class:cls}, r.date), h('span', {class:cls}, days > 0 ? 'in ' + days + ' days' : days ? -days + ' days ago' : 'today'),
+      h('meter', {min:0, max:r.total || 1, value:r.total - r.open}), h('span', {class:cls}, r.open + ' open / ' + r.total));
+  }
+  wrap.append(box);
 }
 function editAbsence(tab, event = null, day = calendarDate(new Date())) {
   if (modal || help) return;
@@ -701,8 +808,11 @@ const HELP = [
     ['Drag a card or column', 'Move it'], ['Drop onto a tab', 'Move to another open board'],
     ['Click a legend chip / E / V', 'Dim everything else'],
     ['Right-click a legend chip', 'Hide all cards with that flag (again: show); "n hidden" in a column header shows them']]],
-  ['Calender', [
-    ['Calender', 'Create a calender (.calendar.json)'],
+  ['Calendar', [
+    ['Board / Calendar chips', 'Switch a board between cards and calendar'],
+    ['📅 2027-01-03 in a card', 'Card shows up on that day; range: 📅 1.12.–15.12.2026'],
+    ['(~3.1.27) in a column title', 'Release milestone with open/total cards'],
+    ['Calendar button', 'Create an absence calendar (.calendar.json); open ones show in every board calendar'],
     ['Click a date / + Absence', 'Add an absence; the end date is inclusive'],
     ['Click an absence', 'Edit or delete; Ctrl+Z / Ctrl+Shift+Z undo / redo'],
     ['Search', 'Filter by team member or reason']]],
@@ -737,7 +847,7 @@ addEventListener('keydown', e => {
   if (modal || !T || e.target.closest('input,textarea,[contenteditable=true]')) return;
   if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
   if (mod && key === 'y') { e.preventDefault(); doRedo(); return; }
-  if (isCalendar(T.b)) return;
+  if (isCalendar(T.b) || T.view === 'cal') return;
   const B = T.b;
   if (mod && key === 'v' && clip) {
     e.preventDefault();
